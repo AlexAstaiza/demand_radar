@@ -4,7 +4,6 @@ from pathlib import Path
 
 RAIZ = Path(__file__).resolve().parent.parent
 RUTA_SELECCION = RAIZ / "db" / "seleccion_inicial.txt"
-ANCLA = "lociones"
 
 
 def leer_seleccion(ruta=RUTA_SELECCION):
@@ -16,7 +15,7 @@ def leer_seleccion(ruta=RUTA_SELECCION):
     return alias
 
 TAMANO_GRUPO = 4
-def armar_grupos(alias, tamano=TAMANO_GRUPO, ancla=ANCLA):
+def armar_grupos(alias, ancla, tamano=TAMANO_GRUPO):
     grupos = []
     for i in range(0, len(alias), tamano):
         bloque = alias[i:i + tamano]
@@ -55,10 +54,10 @@ def buscar_source_id(cur, nombre="google_trends"):
     return fila[0]
 
 
-def guardar_crudo(cur, run_id, source_id, terminos, crudo):
+def guardar_crudo(cur, run_id, source_id, terminos, ancla, crudo):
     payload = {
         "terminos": terminos,
-        "ancla": ANCLA,
+        "ancla": ancla,
         "geo": GEO,
         "ventana": VENTANA,
         "respuesta": crudo,
@@ -89,3 +88,13 @@ def validar_fila(valor, parcial):
     if v < 0 or v > 100:
         return "fuera de rango"
     return None
+
+
+def leer_ancla(cur, nombre="google_trends"):
+    cur.execute(
+        "SELECT config->>'anchor_term' FROM sources WHERE name = %s", (nombre,)
+    )
+    fila = cur.fetchone()
+    if fila is None or not fila[0]:
+        raise RuntimeError("sources.config no tiene anchor_term")
+    return fila[0]
