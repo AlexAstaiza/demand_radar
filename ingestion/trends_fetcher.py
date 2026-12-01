@@ -69,3 +69,23 @@ def guardar_crudo(cur, run_id, source_id, terminos, crudo):
         (run_id, source_id, Json(payload)),
     )
     return cur.fetchone()[0]
+
+
+import math
+
+
+def validar_fila(valor, parcial):
+    """Devuelve None si la fila sirve, o el motivo por el que se descarta."""
+    if parcial:
+        return "parcial"
+    if valor is None:
+        return "nulo"
+    try:
+        v = float(valor)
+    except (TypeError, ValueError):
+        return "no numerico"
+    if math.isnan(v):
+        return "nulo"
+    if v < 0 or v > 100:
+        return "fuera de rango"
+    return None
