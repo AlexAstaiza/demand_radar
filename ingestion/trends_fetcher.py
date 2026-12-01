@@ -43,3 +43,29 @@ def pedir_trends(terminos, raw=False, esperas=ESPERAS_REINTENTO):
             print("Fallo:", type(e).__name__, e)
     raise ultimo_error
                 
+
+from psycopg2.extras import Json
+
+
+def buscar_source_id(cur, nombre="google_trends"):
+    cur.execute("SELECT source_id FROM sources WHERE name = %s", (nombre,))
+    fila = cur.fetchone()
+    if fila is None:
+        raise RuntimeError(f"No existe la fuente {nombre} en sources")
+    return fila[0]
+
+
+def guardar_crudo(cur, run_id, source_id, terminos, crudo):
+    payload = {
+        "terminos": terminos,
+        "ancla": ANCLA,
+        "geo": GEO,
+        "ventana": VENTANA,
+        "respuesta": crudo,
+    }
+    cur.execute(
+        "INSERT INTO raw_payloads (run_id, source_id, payload) "
+        "VALUES (%s, %s, %s) RETURNING payload_id",
+        (run_id, source_id, Json(payload)),
+    )
+    return cur.fetchone()[0]
