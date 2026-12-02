@@ -1,4 +1,5 @@
 import time
+import requests
 from trendspy import Trends
 from pathlib import Path
 
@@ -27,7 +28,7 @@ VENTANA = "today 3-m"
 ESPERAS_REINTENTO = [60, 120, 240]
 
 def pedir_trends(terminos, raw=False, esperas=ESPERAS_REINTENTO):
-    tr = Trends()
+    tr = Trends(request_delay=2.0)
     ultimo_error = None
     for espera in [0] + esperas:
         if espera:
@@ -37,9 +38,9 @@ def pedir_trends(terminos, raw=False, esperas=ESPERAS_REINTENTO):
             return tr.interest_over_time(
                 terminos, geo=GEO, timeframe=VENTANA, return_raw=raw
             )    
-        except Exception as e:
+        except requests.exceptions.RequestException as e:
             ultimo_error = e
-            print("Fallo:", type(e).__name__, e)
+            print("Fallo:", type(e).__name__, str(e)[:80])
     raise ultimo_error
                 
 
@@ -98,3 +99,70 @@ def leer_ancla(cur, nombre="google_trends"):
     if fila is None or not fila[0]:
         raise RuntimeError("sources.config no tiene anchor_term")
     return fila[0]
+
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+BOGOTA = ZoneInfo("America/Bogota")
+METRICA = "interest"
+REGION = "CO"
+
+
+def buscar_fragrance_ids(cur, alias):
+    cur.execute(
+        "SELECT alias_norm, fragrance_id FROM product_aliases "
+        "WHERE alias_norm = ANY(%s)", (list(alias),)
+    )
+    return dict(cur.fetchall())
+
+
+def medianoche_bogota(fecha):
+    return datetime(fecha.year, fecha.month, fecha.day, tzinfo=BOGOTA)
+
+
+def insertar_signals(cur, run_id, source_id, df, ids, collected_at):
+    """Devuelve (filas_insertadas, descartes_por_motivo)."""
+    insertadas = 0
+    descartes = {}
+    parciales = df["isPartial"] if "isPartial" in df.columns else [False] * len(df)
+    for alias, fid in ids.items():
+        if alias not in df.columns:
+            continue
+        base = (fid, source_id, REGION, METRICA)
+        cur.execute(
+            "SELECT EXISTS (SELECT 1 FROM signals WHERE fragrance_id=%s "
+            "AND source_id=%s AND region_code=%s AND metric=%s)", base
+        )
+        es_backfill = not cur.fetchone()[0]
+        filas = []
+        for (fecha, valor), parcial in zip(df[alias].items(), parciales):
+            motivo = validar_fila(valor, bool(parcial))
+            if motivo:
+                descartes[motivo] = descartes.get(motivo, 0) + 1
+                continue
+            filas.append((medianoche_bogota(fecha), float(valor)))
+        if not filas:
+            continue
+        cur.execute(
+            "SELECT DISTINCT ON (recorded_at) recorded_at, value FROM signals "
+            "WHERE fragrance_id=%s AND source_id=%s AND region_code=%s "
+            "AND metric=%s AND recorded_at = ANY(%s) "
+            "ORDER BY recorded_at, collected_at DESC",
+            base + ([r for r, _ in filas],),
+        )
+        previos = {r: float(v) for r, v in cur.fetchall()}
+        for recorded_at, valor in filas:
+            if recorded_at in previos and previos[recorded_at] == valor:
+                continue
+            cur.execute(
+                "INSERT INTO signals (fragrance_id, source_id, region_code, metric, "
+                "value, recorded_at, collected_at, is_backfill, run_id) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (fragrance_id, source_id, region_code, metric, "
+                "recorded_at, collected_at) DO NOTHING",
+                (fid, source_id, REGION, METRICA, valor, recorded_at,
+                 collected_at, es_backfill, run_id),
+            )
+            insertadas += cur.rowcount
+    return insertadas, descartes
