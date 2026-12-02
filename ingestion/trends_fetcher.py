@@ -2,6 +2,8 @@ import time
 import requests
 from trendspy import Trends
 from pathlib import Path
+from core.db import get_conn
+from trendspy.converter import TrendsDataConverter
 
 RAIZ = Path(__file__).resolve().parent.parent
 RUTA_SELECCION = RAIZ / "db" / "seleccion_inicial.txt"
@@ -101,7 +103,7 @@ def leer_ancla(cur, nombre="google_trends"):
     return fila[0]
 
 
-from datetime import datetime
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 BOGOTA = ZoneInfo("America/Bogota")
@@ -166,3 +168,78 @@ def insertar_signals(cur, run_id, source_id, df, ids, collected_at):
             )
             insertadas += cur.rowcount
     return insertadas, descartes
+
+PAUSA_ENTRE_GRUPOS = 60
+
+
+def cerrar_corrida(run_id, insertadas, grupos_total, fallos, faltan, error_codigo):
+    if error_codigo:
+        estado = "failed"
+    elif grupos_total and len(fallos) == grupos_total:
+        estado = "failed"
+    elif fallos or faltan:
+        estado = "partial"
+    else:
+        estado = "ok"
+    notas = list(fallos)
+    if faltan:
+        notas.append("alias sin fragrance_id: " + ", ".join(faltan))
+    if error_codigo:
+        notas.append(error_codigo)
+    with get_conn() as c:
+        c.cursor().execute(
+            "UPDATE scrape_runs SET finished_at = NOW(), status = %s, "
+            "rows_inserted = %s, error = %s WHERE run_id = %s",
+            (estado, insertadas, "; ".join(notas) or None, run_id),
+        )
+    return estado
+
+
+def main(max_grupos=None):
+    with get_conn() as c:
+        cur = c.cursor()
+        sid = buscar_source_id(cur)
+        ancla = leer_ancla(cur)
+        alias = leer_seleccion()
+        ids = buscar_fragrance_ids(cur, alias)
+        cur.execute(
+            "INSERT INTO scrape_runs (source_id) VALUES (%s) RETURNING run_id", (sid,)
+        )
+        run_id = cur.fetchone()[0]
+    faltan = [a for a in alias if a not in ids]
+    grupos = armar_grupos([a for a in alias if a in ids], ancla)
+    if max_grupos:
+        grupos = grupos[:max_grupos]
+    print(f"Corrida {run_id}: {len(grupos)} grupos, ancla={ancla}, "
+          f"alias sin base: {len(faltan)}")
+    insertadas, fallos, error_codigo = 0, [], None
+    try:
+        for i, g in enumerate(grupos, 1):
+            print(f"Grupo {i}/{len(grupos)}: {g[:-1]}")
+            try:
+                token, data = pedir_trends(g, raw=True)
+                descargado = datetime.now(timezone.utc)
+                df = TrendsDataConverter.interest_over_time(data, keywords=g)
+                with get_conn() as c:
+                    cur = c.cursor()
+                    guardar_crudo(cur, run_id, sid, g, ancla, (token, data))
+                    n, d = insertar_signals(cur, run_id, sid, df, ids, descargado)
+                insertadas += n
+                print("  insertadas:", n, "descartes:", d)
+            except requests.exceptions.RequestException as e:
+                fallos.append(f"grupo {i}: {type(e).__name__}")
+                print("  FALLO del grupo", i, "-", type(e).__name__)
+            if i < len(grupos):
+                time.sleep(PAUSA_ENTRE_GRUPOS)
+    except Exception as e:
+        error_codigo = f"{type(e).__name__}: {str(e)[:200]}"
+        raise
+    finally:
+        estado = cerrar_corrida(
+            run_id, insertadas, len(grupos), fallos, faltan, error_codigo
+        )
+        print(f"Corrida {run_id} terminada: {estado}, filas nuevas: {insertadas}")
+
+
+if __name__ == "__main__":
+    main()
