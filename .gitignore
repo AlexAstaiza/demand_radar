@@ -4,3 +4,6 @@ __pycache__/
 *.pyc
 *.log
 respaldo*.sql
+
+db/cargar_catalogo.sql
+datos_privados/
