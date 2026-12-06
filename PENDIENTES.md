@@ -1,8 +1,8 @@
 # Pendientes y cosas a tener en cuenta
 
-Todo lo que **no está hecho todavía** pero conviene tener presente. Complementa a `ARQUITECTURA.md` (que describe lo que sí existe) y a `TABLAS.md` (qué hace cada tabla). Fecha de esta versión: 27 de noviembre de 2026. Nada de lo que está aquí se ha aplicado al esquema.
+Todo lo que **no está hecho todavía** pero conviene tener presente. Complementa a `ARQUITECTURA.md` (que describe lo que sí existe) y a `TABLAS.md` (qué hace cada tabla). Fecha de esta versión: 5 de diciembre de 2026 (actualizada con la Fase 2; la anterior era del 27 de noviembre). Nada de lo que está aquí se ha aplicado al esquema.
 
-**Estado del proyecto:** Fase 0 terminada (esquema v5.2 instalado en el PC del usuario, Ubuntu 24.04 con PostgreSQL 16.15, 17 de 17 chequeos de `verify_install.sql` en OK). Ver `FASE_0_INFORME.md`. Siguiente: Fase 1 (catálogo).
+**Estado del proyecto:** Fase 0 terminada (esquema v5.2 instalado en el PC del usuario, Ubuntu 24.04 con PostgreSQL 16.15, 17 de 17 chequeos de `verify_install.sql` en OK). Ver `FASE_0_INFORME.md`. Fase 1 (catálogo de 125 perfumes) terminada. **Fase 2 en curso** (captura diaria de Google Trends con cron; ver `Fases/FASE_2_AVANCE.md` y `Fases/Bitacoras/`).
 
 ---
 
@@ -94,18 +94,28 @@ Los "97%" que circulan en tiendas suelen ser marketing, no una medición. Recome
 
 **Cuándo.** Capturar precios **empieza a dar valor desde el primer día** y no se puede recuperar hacia atrás, igual que las señales de tendencia. Es de lo primero que conviene poner a correr después del catálogo.
 
+### 1.3 App para minoristas y mayoristas
+
+La capa de tendencias es global y sirve a ambos, y `tenants` con RLS separa los datos privados. Pero `tenants` solo tiene plan (`owner`, `free`, `basic`, `pro`), no tipo de cliente, y la recomendación cambia (pedido mínimo, escalas de precio, ventas por cliente). Requiere migraciones y lógica nueva; el esquema sigue congelado. **Sin decidir.** Plan: seguir como herramienta propia 2 o 3 meses y preguntar a 5 o 10 vendedores si pagarían antes de hacer una app para otros. Competidores vistos el 2 de diciembre de 2026 (sin volver a verificar): WGSN, Heuritech y Trendalytics para empresas grandes, y herramientas de inventario para tiendas pequeñas desde unos 20 a 250 dólares al mes que predicen con las ventas propias; no se encontró una específica de perfumes.
+
+### 1.4 Decants con control del frasco abierto
+
+`products` ya admite el tipo `decant` con su tamaño en ml, pero `inventory` cuenta unidades enteras y no guarda cuántos ml quedan de un frasco abierto. Requiere una migración. **Sin decidir.** Tema legal: "decant de [marca]" (sección 6).
+
 ---
 
 ## 2. Decisiones que dependen de ti
 
-- [x] **Sistema operativo y dónde vivirá la base de datos:** decidido. Linux (Ubuntu 24.04) en tu PC, PostgreSQL 16.15. Pendiente: si necesitas captura continua, valorar un equipo siempre encendido o un servidor (ver sección 5).
-- [ ] **Catálogo inicial:** 30 a 50 perfumes con sus tamaños, alias y término de búsqueda. **Es la Fase 1, el paso actual.**
-- [ ] **Fuente de Google Trends** (ver sección 3). Se decide en la Fase 2.
-- [ ] **Término ancla** de Trends: probar 2 o 3 candidatos antes de descargar todo (Fase 2).
+- [x] **Sistema operativo y dónde vivirá la base de datos:** decidido. Linux (Ubuntu 24.04) en tu PC, PostgreSQL 16.15. Pendiente: si necesitas captura continua, valorar un equipo siempre encendido o un servidor (ver sección 5). Ya hubo capturas programadas perdidas por tener el PC apagado (3 a 5 de diciembre de 2026) y se recuperaron a mano.
+- [x] **Catálogo inicial:** hecho (Fase 1). 125 perfumes con sus tamaños y alias; 37 elegidos en `db/seleccion_inicial.txt` para Trends.
+- [ ] **Fuente de Google Trends** (ver sección 3). **En evaluación** con `trendspy` desde el 2 de diciembre de 2026: se decide tras una semana de corridas (ver `Fases/FASE_2_AVANCE.md`).
+- [x] **Término ancla** de Trends: decidido, `lociones` (probado con siete candidatos en una sola ventana de 90 días; se puede revisar si da problemas).
 - [ ] **Qué mayoristas y qué tiendas competidoras vigilar** (Fragancias Colombia, Fragancias Medellín y otras).
-- [ ] **Cómo registrarás inventario y ventas** (a mano, hoja de cálculo, desde WhatsApp...). Sin ellos no hay cruce con oportunidades ni días de cobertura.
+- [ ] **Cómo registrarás inventario y ventas** (a mano, hoja de cálculo, desde WhatsApp...). Sin ellos no hay cruce con oportunidades ni días de cobertura. Aplazado hasta comprar el primer lote.
 - [ ] **Una tienda o varias** (varias ubicaciones requieren una tabla nueva).
 - [ ] **Si venderás también en línea** (cambia el peso de los módulos 1.1 y 1.2).
+- [ ] **Precios del mayorista (historial):** llegan como fotos con nombre y precio en un grupo de WhatsApp. Aplazado: las fotos quedan en el chat (comprobar que se descarguen en el teléfono). Plan: una hoja en `datos_privados/` con fecha, nombre en la foto, tamaño en ml y precio.
+- [x] **Repositorio público:** decidido (portafolio). Los precios del mayorista dejaron de subirse el 4 de diciembre de 2026; el historial anterior sigue visible (ver sección 5).
 
 ---
 
@@ -123,14 +133,19 @@ La librería `pytrends`, que el plan original usaba, está **archivada** (según
 - **Opciones:** (a) probar trendspy una semana con pausas largas y contar cuántas consultas fallan por día; (b) solicitar acceso a la API oficial; (c) pagar un servicio externo; (d) no depender de una sola fuente: Reddit y YouTube tienen APIs oficiales.
 - **Lo que protege el diseño:** `signals` no depende de ninguna fuente; el recolector es un adaptador que se puede cambiar sin tocar la base. Aun así, hay que decidir antes de construirlo.
 - *Revisa los términos de uso de cada opción.*
+- **Resultados de la Fase 2 hasta ahora (1 al 5 de diciembre de 2026):**
+  - Con nombre exacto, 7 de 37 perfumes tuvieron 10 o más días con dato en 90 días; 15 tuvieron 0 (foto de un día).
+  - Google respondió 429 en 5, 5, 2 y 0 de los 10 grupos en las corridas 4, 6, 7 y 8. Los reintentos (60, 120 y 240 s) lo resolvieron salvo un grupo de la corrida 6. Cada corrida usa unas 10 consultas (37 perfumes en grupos de 4 + ancla).
+  - Google corrige valores de días ya pasados: en la corrida 5, 37 filas eran días nuevos y 112 eran valores corregidos.
+  - Comparación con la web para `lattafa yara`: la base coincide con la ventana de 90 días. Con 12 meses (puntos semanales) la misma serie aparece continua. Hipótesis sin comprobar: a escala diaria Google redondea a cero los volúmenes muy bajos, así que "días con dato" puede subestimar la señal. Pendiente: probar la ventana de 12 meses con un script aparte que no escriba en `signals`.
 
 ### 3.2 Otras fuentes (Fase 2 en adelante)
 
-- **YouTube (API oficial):** cuota por defecto de 10.000 unidades por día; cada búsqueda (`search.list`) cuesta 100, es decir, unas 100 búsquedas al día. Otra página de la documentación parece indicar además un límite aparte de 100 búsquedas por día; las páginas no coinciden del todo. **Verificar en la consola del proyecto** antes de diseñar el recolector. Pedir más cuota exige una auditoría de cumplimiento.
-- **Reddit:** API oficial; revisar sus condiciones y límites actuales antes de construir.
-- **TikTok:** API restringida (según las notas del proyecto); probar Creative Center. No verificado.
+- **YouTube (API oficial):** según la documentación consultada el 3 de diciembre de 2026, cada proyecto tiene 100 llamadas diarias de búsqueda (`search.list`, 1 de cuota cada una) y 10.000 unidades diarias para el resto de los endpoints. Versiones anteriores hablaban de 10.000 unidades en total y 100 por búsqueda, y las páginas no coinciden del todo: **verificar en la consola del proyecto** al crear la clave. Con 37 perfumes cabe una búsqueda por perfume al día. Pedir más cuota exige una auditoría de cumplimiento. **Es la siguiente fuente a construir.** Primero decidir qué medir: videos nuevos por perfume en 7 días; las vistas después, porque son acumuladas y no diarias.
+- **Reddit:** API oficial. Según páginas consultadas el 4 de diciembre de 2026, el acceso gratis permite unas 100 consultas por minuto por cliente, pero el uso comercial (que incluye el de una empresa) exige un acuerdo aparte y de precio alto; las cifras no coinciden entre fuentes. Sirve para aprender o probar a pequeña escala, y no debe ser fuente del producto sin resolver esto. Confirmar en la página oficial y con un abogado.
+- **TikTok:** API restringida (según las notas del proyecto). El Creative Center es público y Colombia aparece entre los países del tablero de hashtags, pero no tiene API oficial: hay scrapers de terceros (por ejemplo en Apify) y cumplir los términos de TikTok sería responsabilidad nuestra. Sospecha sin comprobar: el tablero solo muestra los hashtags más grandes y un perfume pequeño no aparecería. Revisar con el abogado antes de usarlo.
 - **Instagram:** API limitada y el scraping viola términos. Dejar para el final o descartar.
-- **Ahrefs y SEMrush:** de pago; se mantienen manuales, una vez al mes (el usuario los mencionó como apoyo; en el dictado aparecieron como "ASRAP").
+- **Ahrefs y SEMrush:** la API de Semrush es de pago y cara (las cifras de precio no coinciden entre fuentes), así que se mantienen **manuales, una vez al mes**. Prueba gratis por hacer cuando se sepa qué perfumes están en tendencia: Semrush gratis permite unas 10 consultas al día en total (una página suya dice que el reporte gratis es solo mundial y sin historial; sin confirmar si da Colombia), y el generador de palabras clave de Ahrefs permite elegir país y muestra un volumen aproximado, a veces como rango. Nada de esto se ha probado. (El usuario los mencionó como apoyo; en el dictado aparecieron como "ASRAP".)
 - Guardar cada captura cruda en `raw_payloads` y registrar cada corrida en `scrape_runs`: un recolector roto no avisa solo.
 
 ### 3.3 Versión mínima de PostgreSQL
@@ -166,10 +181,12 @@ Resumen de la sección 10 de `ARQUITECTURA.md`, con el momento en que conviene a
 
 ## 5. Operación y seguridad
 
-- **Respaldos (pendiente, sin hacer todavía).** Las señales y los precios capturados **no se pueden recuperar hacia atrás**. Haz el primer `pg_dump` apenas haya perfumes cargados, guarda copias fuera del computador (disco externo o nube) y prueba restaurar una vez.
-- **Captura continua.** Si la base y los scripts están en tu computador, solo capturarán datos cuando esté encendido. Una captura diaria fiable puede requerir un equipo siempre encendido o un servidor pequeño en la nube.
+- **Respaldos.** Primer `pg_dump` hecho el 4 de diciembre de 2026 (`~/respaldos/respaldo_demand_radar_2026-12-04.sql`, 1,1 MB, 26 tablas, verificado por su cierre; es anterior a la corrida 7). **Sigue guardado solo en el PC** (decisión del usuario por ahora: sin copia externa) y **no se ha probado restaurarlo**. Las señales y los precios capturados no se pueden recuperar hacia atrás: repetir el respaldo cada cierto tiempo y, cuando se pueda, guardar una copia fuera del computador. El archivo contiene los precios del mayorista: no subirlo a git (está fuera de la carpeta del proyecto y `respaldo*.sql` está en `.gitignore`).
+- **Captura continua.** La captura corre con `cron` a las 21:00 (`0 21 * * * cd $HOME/Proyectos/demand_radar && .venv/bin/python -m ingestion.trends_fetcher >> logs/trends.log 2>&1`; antes estuvo a las 7 a. m.). Funciona (corrida 5, 2 de dic), pero **solo si el PC está encendido y despierto a esa hora**: ya falló varias veces (3 al 5 de dic) y se recuperó a mano con `python -m ingestion.trends_fetcher`. La siguiente corrida trae 90 días, pero se pierde el `collected_at` de ese día. Una corrida manual no escribe en `logs/trends.log`. Opciones sin decidir: otra hora, evitar la suspensión, `anacron` o un servidor pequeño en la nube.
 - **Monitoreo.** Revisa `scrape_runs` y `pipeline_runs`: un scraper roto no avisa solo.
-- **Credenciales.** El archivo `.env` va en `.gitignore`; nunca subas contraseñas a un repositorio ni las pegues en un chat. No abras el puerto de PostgreSQL (5432) a internet. El `.env` anterior se borró: recrearlo cuando llegue el código.
+- **Credenciales.** El archivo `.env` va en `.gitignore`; nunca subas contraseñas a un repositorio ni las pegues en un chat. No abras el puerto de PostgreSQL (5432) a internet. El `.env` actual existe y nunca estuvo en git (verificado con `git log --all -- .env`). La contraseña del usuario `postgres` no se ha cambiado (decisión del usuario por ahora).
+- **Repositorio público.** Decisión del usuario (portafolio). `db/cargar_catalogo.sql` (122 precios de Fragancias Colombia del 27-nov) se dejó de seguir en git el 4 de diciembre de 2026 (commit `e3409c4`), junto con la carpeta `datos_privados/`; ambos están en `.gitignore`. **Las versiones anteriores siguen en el historial de commits**, visibles si el repositorio es público; el usuario lo acepta. Falta: confirmar en GitHub la visibilidad; buscar contraseñas con valor literal en los archivos guardados y revisar `core/config.py` sin imprimir claves; dejar una versión del catálogo sin precios para quien clone el repositorio.
+- **`db/schema.sql` tiene `anchor_term` = `perfume`** en el `INSERT` de `sources`; la base real ya dice `lociones`. Quien cree la base desde cero quedaría con el ancla vieja. Es el cambio de un texto, no del esquema. Sin hacer, a la espera de la orden del usuario.
 - **Rol de la aplicación.** El esquema no crea `demand_radar_app` porque necesita una contraseña propia; se crea en el despliegue (instrucciones en `ARQUITECTURA.md`, sección 7). Mientras desarrollas, usar el usuario administrador es aceptable; para la API real, no.
 - **Pruebas en tu máquina.** La estructura quedó verificada en tu PC (`verify_install.sql`: 17 de 17 OK). **Siguen sin correrse en tu PC** `test_schema.sql`, `test_rls.py` y `run_tests.sh` (las reglas, la RLS con un rol real y PgBouncer); solo se ejecutaron en el entorno de pruebas del asistente. Recuperar esos archivos y correrlos es un pendiente.
 
@@ -184,6 +201,10 @@ Resumen de la sección 10 de `ARQUITECTURA.md`, con el momento en que conviene a
 - **Datos personales de clientes** (por ejemplo, números de WhatsApp de suscriptores): revisa la normativa colombiana de protección de datos personales antes de guardarlos y usarlos.
 - **Términos de uso y `robots.txt`** de las tiendas, mayoristas y plataformas de las que se extraen datos.
 - **WhatsApp Business:** exige la API oficial de Meta, plantillas aprobadas y tiene costo por conversación.
+- **Precios del mayorista ya publicados en el historial de git** (122 precios de Fragancias Colombia, lista del 27-nov-2026): consultar si es un problema y si conviene reescribir el historial o crear un repositorio nuevo.
+- **Fotos de precios del grupo de WhatsApp del mayorista:** si se pueden guardar y usar, y si se pueden usar en un producto para terceros.
+- **Datos de Semrush o Ahrefs** (aunque se tomen a mano) en un producto para terceros, y **condiciones comerciales de la API de Reddit**.
+- **"Decant de [marca]":** uso del nombre de una marca al vender decants.
 
 ---
 
@@ -192,14 +213,16 @@ Resumen de la sección 10 de `ARQUITECTURA.md`, con el momento en que conviene a
 | Fase | Qué | Estado | Por qué en ese orden |
 |---|---|---|---|
 | 0 | Instalar PostgreSQL, cargar el esquema, verificar | **Hecha** (17 de 17 OK, 27-nov-2026) | Es la base de todo. |
-| 1 | Catálogo inicial (30 a 50 perfumes) | **En curso** | Sin catálogo no hay qué medir. |
-| 2 | Decidir la fuente de Trends y el ancla; captura diaria de señales (y su historia) | Pendiente | **Lo que no se captura hoy no se recupera.** |
-| 3 | Captura de precios de mayoristas y tiendas | Pendiente | También acumula valor con el tiempo; es la base del módulo 1.2. |
+| 1 | Catálogo inicial (30 a 50 perfumes) | **Hecha** (125 perfumes con precios del mayorista) | Sin catálogo no hay qué medir. |
+| 2 | Decidir la fuente de Trends y el ancla; captura diaria de señales (y su historia) | **En curso** (ancla `lociones`; cron a las 21:00; semana de evaluación de `trendspy`) | **Lo que no se captura hoy no se recupera.** |
+| 3 | Captura de precios de mayoristas y tiendas | Pendiente (aplazada; los precios llegan como fotos en un grupo de WhatsApp) | También acumula valor con el tiempo; es la base del módulo 1.2. |
 | 4 | Etapas de tendencia y oportunidades (con 1 a 2 semanas de datos) | Pendiente | Primer entregable útil, sin necesidad de IA. |
 | 5 | Alternativas y similares (módulo 1.1) | Pendiente | Curación manual; se puede adelantar si la tienda lo necesita. |
 | 6 | Verificador de descuentos (módulo 1.2) | Pendiente | Necesita 60 a 90 días de historial. |
 | 7 | Modelo XGBoost, solo si le gana a la regla simple | Pendiente | Con datos reales y validación por corte de tiempo. |
 | 8 | App por suscripción, API y WhatsApp | Pendiente | Al final, cuando el producto ya demuestre valor. |
+
+**Fuentes adicionales:** YouTube es la siguiente en construirse. Reddit, TikTok y Semrush o Ahrefs quedan aplazados (sección 3.2).
 
 ---
 
@@ -213,6 +236,6 @@ Resumen de la sección 10 de `ARQUITECTURA.md`, con el momento en que conviene a
 
 Se perdieron en el PC del usuario al borrar la carpeta del proyecto. `schema.sql` y `verify_install.sql` ya se regeneraron.
 
-- Recuperar: `ARQUITECTURA.md`, `TABLAS.md` y `tests/` (`README.md`, `run_tests.sh`, `test_schema.sql`, `test_rls.py`, `rls_fixture.sql`).
-- Al recuperarlos, corregir: "PostgreSQL 14 o superior" por 16 en `ARQUITECTURA.md` y `tests/README.md`; "v5.1" por v5.2 en el encabezado de `tests/test_schema.sql`; mencionar `verify_install.sql` en `tests/README.md`.
+- Ya recuperados (están en el repositorio): `ARQUITECTURA.md` y `TABLAS.md`. **Siguen sin recuperar:** `tests/run_tests.sh`, `tests/test_schema.sql`, `tests/test_rls.py` y `tests/rls_fixture.sql` (en `tests/` solo están `README.md` y `verify_install.sql`).
+- Al recuperar los que faltan, corregir: "PostgreSQL 14 o superior" por 16 si aparece en `tests/README.md` (en `ARQUITECTURA.md` ya no aparece); "v5.1" por v5.2 en el encabezado de `tests/test_schema.sql`; mencionar `verify_install.sql` en `tests/README.md`.
 - Hacer una copia de seguridad de la carpeta del proyecto antes de borrar nada.

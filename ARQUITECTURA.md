@@ -2,7 +2,7 @@
 
 Documento de referencia. Describe **exactamente** lo que contiene `schema.sql` v5.2: 26 tablas, 2 vistas (`signals_latest`, `fragrance_latest_trend_status`), 1 vista materializada (`fragrance_latest_features`) y 1 función de consulta temporal (`signals_as_of`). Si el SQL cambia, este documento debe cambiar con él.
 
-**Estado (27 de noviembre de 2026):** Fase 0 terminada. El esquema está instalado en el PC del usuario (Ubuntu 24.04, PostgreSQL 16.15) y `verify_install.sql` dio 17 de 17 chequeos en OK. Siguiente: Fase 1 (catálogo). Ver `FASE_0_INFORME.md` y `PENDIENTES.md`.
+**Estado (5 de diciembre de 2026):** Fase 0 terminada (27 de noviembre). El esquema está instalado en el PC del usuario (Ubuntu 24.04, PostgreSQL 16.15) y `verify_install.sql` dio 17 de 17 chequeos en OK. Fase 1 (catálogo de 125 perfumes) terminada. **Fase 2 en curso:** captura diaria de Google Trends con cron; el esquema sigue en v5.2, sin cambios. Ver `Fases/FASE_2_AVANCE.md`, `Fases/Bitacoras/` y `PENDIENTES.md`.
 
 ---
 
@@ -41,10 +41,13 @@ El modelo nunca corre "en vivo": corre una vez al día, guarda el ranking en tab
 ```
 demand_radar/
 ├── .env / .env.example        credenciales (el .env va en .gitignore)
+├── datos_privados/            hojas de precios y datos que NO se suben a git (en .gitignore)
 ├── requirements.txt
 ├── core/                      config.py (lee .env), db.py (conexión única)
 ├── db/
 │   ├── schema.sql
+│   ├── seleccion_inicial.txt  perfumes que se descargan de Trends (una línea por alias)
+│   ├── cargar_catalogo.sql    catálogo con precios del mayorista: solo en el PC, no se sube a git
 │   └── migrations/            Alembic, desde que haya datos reales
 ├── ingestion/                 trends_fetcher, reddit_fetcher, youtube_fetcher,
 │                              wholesaler_scraper, manual_inputs
@@ -53,7 +56,9 @@ demand_radar/
 ├── models/                    baseline_rules.py, train_and_predict.py, evaluate.py
 ├── decisions/                 buy_recommendations.py ("compra X unidades"), opportunities.py (oportunidades y riesgos por cliente)
 ├── scripts/                   consult_top.py, run_daily.py (orquestador)
-└── tests/                     verify_install.sql, test_schema.sql, test_rls.py, ...
+├── Fases/                     informes de fase y Bitacoras/ (una por día)
+├── logs/                      trends.log (en .gitignore; las corridas manuales no escriben aquí)
+└── tests/                     verify_install.sql (existe); test_schema.sql, test_rls.py, run_tests.sh (por recuperar)
 ```
 
 ---
@@ -157,6 +162,8 @@ En ambos, por cada observación se elige una sola versión: la captura en vivo a
 - **Límite conocido:** la clave primaria de `fragrance_features_daily` es `(fragrance_id, region_code, as_of_date)`, es decir, una sola fila por perfume, región y fecha. No se pueden guardar a la vez las versiones `strict` y `retrospective` de una misma fecha. Como la tabla es derivada (se recalcula desde `signals`), para comparar ambos modos sobre las mismas fechas basta reconstruirla en cada modo; si algún día hace falta tenerlos juntos, se incorpora el modo a la clave en una migración.
 
 **Fechas y zona horaria:** convertir siempre con `(recorded_at AT TIME ZONE 'America/Bogota')::date`; nunca `recorded_at::date`, porque el resultado cambia según la zona horaria de la sesión.
+
+**Cómo guarda la fecha `trends_fetcher.py` (Fase 2):** Google entrega cada día a las 00:00 UTC (la librería lo rotula así y no convierte nada). El código toma la fecha de Google tal cual y guarda `recorded_at` como la medianoche de Bogotá de esa fecha, para que `(recorded_at AT TIME ZONE 'America/Bogota')::date` devuelva el mismo día que muestra Google. Es una normalización de la etiqueta, no una hora de medición. `collected_at` es la hora real de la descarga (UTC) y nunca se falsea. No se usa el parámetro `tzs`: se probó (300 y el valor por defecto) y Google devolvió las mismas fechas con datos diarios.
 
 **Google Trends y el backtest estricto:** Google recalcula retroactivamente los valores históricos, así que un dato descargado hoy no prueba qué se habría observado hace seis meses. El backtest estricto de Trends empieza el día que comienzas a guardar capturas. Al guardar cada captura, conserva en `raw_payloads` el término, los demás términos de esa misma consulta, el ancla, la región y el intervalo pedido.
 
@@ -266,7 +273,7 @@ COMMIT;
 3. **Probabilidad calibrada en vez de "confianza".** XGBoost entrega una probabilidad; la calidad del dato se mide con `n_sources_used` e `history_days`.
 4. **Datos globales vs. privados**, con `tenant_id` y RLS desde el inicio.
 5. **Vista materializada** del último estado, refrescada una vez por batch (`REFRESH MATERIALIZED VIEW CONCURRENTLY fragrance_latest_features;`; la primera vez sin `CONCURRENTLY`). Si cambian columnas de `fragrance_features_daily`, hay que recrearla en una migración.
-6. **Término ancla** en toda consulta de Google Trends, para que los valores sean comparables entre productos. Es un placeholder (`perfume`) que debe probarse. Trends compara máximo 5 términos por consulta: con el ancla quedan 4 perfumes por petición.
+6. **Término ancla** en toda consulta de Google Trends, para que los valores sean comparables entre grupos. Se eligió **`lociones`** tras probar siete candidatos (`perfume`, `perfumes`, `locion`, `lattafa`, `fragancia`, `perfumes arabes` y `lociones`) con una sola ventana de 90 días y pocos perfumes; es una foto de un día, no una validación definitiva. Vive en `sources.config` (`anchor_term`) y el código la lee de ahí. Su valor diario queda solo en `raw_payloads`: no es un perfume, así que no va en `signals`. Trends compara máximo 5 términos por consulta: con el ancla quedan 4 perfumes por petición. Limitaciones vistas: el ancla puede caer a cero algunos días (se vio en una captura de la web, sin verificar en los datos guardados), puede subir en diciembre y, al ser pequeña, Google la redondea a enteros y mete ruido.
 7. **Medir en `CO` nacional**, usar `CO-CAU` para ventas propias: a nivel de departamento Trends tiene poco volumen y mucho ruido.
 8. **`calibrated_demand` reservada en `NULL`** hasta validar la calibración con el ancla (volumen ≈ score del producto / score del ancla × volumen absoluto del ancla, solo si van en la misma consulta).
 9. **`supplier_prices.recorded_at` = momento del scraping**, no una vigencia publicada; por eso no hay `collected_at` ahí.
@@ -274,6 +281,9 @@ COMMIT;
 11. **`possible_fad` como bandera y no como etapa**, porque un pico pasajero y una tendencia real se ven iguales hasta que pasa el tiempo.
 12. **Oportunidades como tabla con RLS, no como vista** (ver 6b).
 13. **El estado de tendencia es una fila por perfume, región y fecha** (se sobrescribe al reclasificar). Como es derivado, comparar dos versiones de reglas se hace recalculando; si algún día hace falta conservar ambas, se incorpora `rules_version` a la clave.
+14. **Sin "perfume vigilado" en el esquema.** Qué se descarga de Trends lo decide la lista `db/seleccion_inicial.txt` (37 perfumes hoy), no una columna; cambiar la lista no exige migrar nada.
+15. **Reglas de la captura de Trends (`trends_fetcher.py`):** un grupo (4 perfumes + ancla) guarda su crudo y sus señales en una sola transacción; se descartan las filas parciales (el último día aún cambia) y se guardan los ceros (Google no distingue "sin dato" de 0); solo se reintentan los errores de red o de Google (`RequestException`, esperas de 60, 120 y 240 s), y un error de código detiene la corrida; pausa de 60 s entre grupos y `request_delay` de 2,0. Cron diario a las 21:00: `python -m ingestion.trends_fetcher`.
+16. **Precios del mayorista fuera de git desde el 4-dic-2026.** `db/cargar_catalogo.sql` (122 precios de Fragancias Colombia del 27-nov) se dejó de seguir con `git rm --cached` y está en `.gitignore`, igual que `datos_privados/`. Las versiones anteriores siguen en el historial de commits; el dueño lo acepta y queda pendiente de consultar con un abogado.
 
 ---
 
@@ -315,7 +325,9 @@ COMMIT;
 - **Las etapas pueden dar una falsa sensación de certeza.** Con poca historia o una sola fuente son frágiles; medir su tasa de acierto antes de mostrarlas a terceros.
 - **El cruce con inventario depende de que el inventario esté actualizado.** Un stock desactualizado produce oportunidades y riesgos equivocados.
 - **Una vista sobre tablas con RLS filtra datos entre clientes** (comprobado). Hay una prueba que lo impide, pero depende de ejecutarla.
-- **Las librerías de Google Trends (`pytrends`, `trendspy`) no son oficiales** y pueden bloquearse o romperse sin aviso: pausas, reintentos, registro de cada corrida y no depender de una sola fuente. La decisión de la fuente se toma en la Fase 2 (ver `PENDIENTES.md`).
+- **Las librerías de Google Trends (`pytrends`, `trendspy`) no son oficiales** y pueden bloquearse o romperse sin aviso: pausas, reintentos, registro de cada corrida y no depender de una sola fuente. La decisión de la fuente se toma en la Fase 2 (ver `PENDIENTES.md`). En la práctica (corridas 4, 6, 7 y 8, del 1 al 5 de diciembre de 2026) Google respondió 429 en 5, 5, 2 y 0 de los 10 grupos; los reintentos lo resolvieron salvo un grupo de la corrida 6, que se rindió y se recuperó en la siguiente. Es una muestra pequeña. La librería recomienda `request_delay=4.0` (hoy 2,0); no se cambió durante la semana de evaluación.
+- **Google corrige valores de días ya pasados.** En la corrida 5, de 149 filas nuevas, 37 eran días nuevos y 112 eran valores corregidos. El versionado lo absorbe, pero hay que usar `signals_latest` y desconfiar de los últimos días. Aún no se midió qué tan grandes son las correcciones.
+- **Capturas perdidas por PC apagado o suspendido.** Cron corre en el PC del usuario: si está apagado a las 21:00, esa corrida no ocurre y cron no la repite. Los valores de Trends se recuperan en la siguiente corrida (ventana de 90 días), pero se pierde el `collected_at` de ese día. Ya pasó más de una vez entre el 3 y el 5 de diciembre de 2026 y se recuperó a mano. Opciones sin decidir: otra hora, evitar la suspensión, `anacron` o un servidor pequeño.
 - **Corridas colgadas:** si el proceso muere, quedan en `running`. Además del `try/finally`, marcar como `failed` las corridas viejas al inicio (el SQL está comentado en `schema.sql`).
 - **División entre cero** en features por los ceros de Trends.
 - **El riesgo real del proyecto no es la base de datos sino las features, el emparejamiento de nombres y la definición de las etiquetas.** El esfuerzo restante se reparte aproximadamente 20% base de datos y 80% ingeniería de features, emparejamiento y backtest.
@@ -331,6 +343,8 @@ COMMIT;
 **Migraciones:** con la base vacía o experimental, borrar y recrear. Cuando haya datos reales, cambios solo mediante migraciones (Alembic), incluida la recreación de la vista materializada.
 
 **Confirmado en el PC del usuario (27-nov-2026):** instalación en Ubuntu 24.04 con PostgreSQL 16.15 y `verify_install.sql` con 17 de 17 chequeos OK. Esto prueba que la estructura existe, no que las reglas funcionen.
+
+**Confirmado en el PC del usuario (Fase 2, 1 al 5 de diciembre de 2026):** la captura diaria con cron (corrida 5, 2 de dic), una corrida parcial por límites de Google (corrida 6) y corridas manuales de recuperación (7 y 8, con 153 y 179 filas según lo que imprimió el script; aún sin confirmar con una consulta a `scrape_runs`). `rows_inserted` coincide con las filas de `signals` y los registros de `raw_payloads` coinciden con los grupos descargados en las corridas 2 a 6. La comparación con la web de Google Trends se hizo solo para `lattafa yara` y coincide. Respaldo hecho el 4-dic y verificado por su cierre; no se ha probado restaurarlo.
 
 **Pruebas hechas sobre la v5.2 en el entorno de pruebas del asistente** (PostgreSQL 16). **Aún sin correr en el PC del usuario:** `test_schema.sql`, `test_rls.py` y `run_tests.sh`. Los scripts están en `tests/` (ver `tests/README.md`), son auto-verificables (fallan con error si algo no se cumple) y se repiten con `bash tests/run_tests.sh`:
 
@@ -352,8 +366,8 @@ COMMIT;
 ## 13. Orden de trabajo recomendado
 
 1. ~~Ejecutar `schema.sql` en tu máquina y verificarlo.~~ **Hecho** (Fase 0, 17 de 17 OK).
-2. Cargar catálogo (`fragrances`, `products` con `size_ml`), alias y término de búsqueda por perfume. **Paso actual (Fase 1).**
-3. `core/db.py` y `trends_fetcher.py`: descarga histórica (marcada `is_backfill`) y **capturas diarias desde el primer día**, con término ancla probado y la fuente de Trends decidida (Fase 2).
+2. Cargar catálogo (`fragrances`, `products` con `size_ml`), alias y término de búsqueda por perfume. **Hecho** (Fase 1: 125 perfumes con precios del mayorista).
+3. `core/db.py` y `trends_fetcher.py`: descarga histórica (marcada `is_backfill`) y **capturas diarias desde el primer día**, con término ancla probado (`lociones`) y la fuente de Trends decidida (Fase 2). **Paso actual:** captura diaria con cron a las 21:00 desde el 2-dic; la decisión sobre `trendspy` se toma tras la semana de evaluación.
 4. `build_features.py` y `classify_trends.py` (etapas por reglas, `baseline_rules.py`) en modo `retrospective` para la historia y `strict` para lo nuevo. Con una o dos semanas de datos, fijar los umbrales y versionarlos.
 5. `decisions/opportunities.py`: cruzar las etapas con tu inventario y generar oportunidades y riesgos de inventario parado. Backtest: ¿habría ganado más siguiendo la regla que comprando a ojo? Reportar siempre el modo usado.
 6. Solo entonces XGBoost, con probabilidades calibradas.
