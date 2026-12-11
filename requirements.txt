@@ -1,3 +1,5 @@
 psycopg2-binary==2.9.13
 python-dotenv==1.2.4
 trendspy==0.1.6
+httpx==0.29.0
+pytest==9.2.0
