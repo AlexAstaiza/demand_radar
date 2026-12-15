@@ -1,6 +1,6 @@
 # demand_radar: informe de avance de la Fase 2
 
-Fecha: 1 de diciembre de 2026 (las primeras pruebas fueron el 30 de noviembre). Fase 2 = captura diaria de señales de Google Trends.
+Fecha: 1 de diciembre de 2026 (las primeras pruebas fueron el 30 de noviembre). Fase 2 = captura diaria de señales de Google Trends. **Actualizado el 15 de diciembre de 2026:** las secciones 1 a 14 describen el estado del 1 de diciembre (solo Trends); lo posterior está en la sección 15.
 
 Este documento cuenta **lo que se hizo, lo que se decidió y por qué, lo que falló y cómo se resolvió, y lo que falta**. No reemplaza al `README.md` (que describe el proyecto en general) ni a `ARQUITECTURA.md` (que describe el diseño). Es la bitácora de la fase, igual que `FASE_1_INFORME.md`.
 
@@ -291,3 +291,20 @@ ORDER BY 1, 2, s.collected_at;
 ## 14. Siguiente paso
 
 Programar `cron` (sección 11, pasos 1 y 2) y empezar la semana de evaluación. Comparar con la web de Google Trends mientras tanto.
+
+
+## 15. Actualización del 15 de diciembre de 2026: YouTube y tiendas
+
+La Fase 2 ya no es solo Trends. Detalle en `Fases/Bitacoras/BITACORA_15_12_2026.md`; lo marcado "no verificado" viene de otro chat.
+
+**Trends.** Cron a las 21:00. Desde el 10-dic corre con 13 grupos y la lista pasó de 37 a 49 perfumes el 11-dic. El PC estuvo apagado la noche del 13-dic y se corrió a mano la del 14.
+
+**YouTube.** `youtube_fetcher.py` funciona de punta a punta: cuenta los videos publicados el día anterior (Bogotá) por frase exacta, métrica `posts`, región `GLOBAL`, tope de 50 por búsqueda. Cron a las 21:30 (corrida 26, 49 filas nuevas). Pendiente: cuota real y restricción de la clave.
+
+**Tiendas.** Fragancias Colombia y Disfragancias (Shopify, `/products.json` público), con cruce estricto contra los alias y los dudosos en `discovery_candidates`. El 14-dic se volvieron a evaluar todos los cruces (247 correctos) y se rehicieron los precios de las 5 cargas del 13 y 14-dic (344 a 793). Se descubrió que un cruce guardado no se corrige solo, porque el guardado conserva el `product_id` previo.
+
+**TikTok.** Decidido: no se automatiza; Creative Center a mano cada semana.
+
+**Qué cambia en la sección 14.** El cron ya está programado, así que el "siguiente paso" de esa sección quedó superado. Lo que sigue está en `PENDIENTES.md`, sección 10.
+
+**No verificado:** el cron de las 20:15 de las tiendas, el 429 del 14-dic, la limpieza SQL del otro chat y que la semana de evaluación de `trendspy` haya cerrado con una decisión.

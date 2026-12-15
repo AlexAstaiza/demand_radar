@@ -7,3 +7,6 @@ respaldo*.sql
 
 db/cargar_catalogo.sql
 datos_privados/
+
+.pytest_cache/
+youtube/

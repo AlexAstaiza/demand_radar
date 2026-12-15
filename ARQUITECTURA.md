@@ -2,7 +2,7 @@
 
 Documento de referencia. Describe **exactamente** lo que contiene `schema.sql` v5.2: 26 tablas, 2 vistas (`signals_latest`, `fragrance_latest_trend_status`), 1 vista materializada (`fragrance_latest_features`) y 1 función de consulta temporal (`signals_as_of`). Si el SQL cambia, este documento debe cambiar con él.
 
-**Estado (5 de diciembre de 2026):** Fase 0 terminada (27 de noviembre). El esquema está instalado en el PC del usuario (Ubuntu 24.04, PostgreSQL 16.15) y `verify_install.sql` dio 17 de 17 chequeos en OK. Fase 1 (catálogo de 125 perfumes) terminada. **Fase 2 en curso:** captura diaria de Google Trends con cron; el esquema sigue en v5.2, sin cambios. Ver `Fases/FASE_2_AVANCE.md`, `Fases/Bitacoras/` y `PENDIENTES.md`.
+**Estado (15 de diciembre de 2026):** Fase 0 terminada (27 de noviembre). El esquema está instalado en el PC del usuario (Ubuntu 24.04, PostgreSQL 16.15) y `verify_install.sql` dio 17 de 17 chequeos en OK. Fase 1 (catálogo) terminada. **Fase 2 en curso:** captura diaria con cron de Google Trends (49 perfumes), YouTube y las tiendas Fragancias Colombia y Disfragancias (Shopify, `/products.json` público); TikTok se registra a mano una vez por semana. El esquema sigue en v5.2 según lo reportado (no se ha vuelto a verificar). Ver `Fases/FASE_2_AVANCE.md`, `Fases/Bitacoras/` y `PENDIENTES.md`.
 
 ---
 
@@ -41,23 +41,24 @@ El modelo nunca corre "en vivo": corre una vez al día, guarda el ranking en tab
 ```
 demand_radar/
 ├── .env / .env.example        credenciales (el .env va en .gitignore)
-├── datos_privados/            hojas de precios y datos que NO se suben a git (en .gitignore)
+├── datos_privados/            hojas de precios, capturas de tiendas (wholesaler_snapshots.csv, raw_wholesalers/), tiktok_manual.csv y respaldos: NO se suben a git
 ├── requirements.txt
 ├── core/                      config.py (lee .env), db.py (conexión única)
 ├── db/
 │   ├── schema.sql
-│   ├── seleccion_inicial.txt  perfumes que se descargan de Trends (una línea por alias)
+│   ├── seleccion_inicial.txt  perfumes que se descargan de Trends (una línea por alias; 49 desde el 11-dic)
+│   ├── seleccion_youtube.txt  misma lista para YouTube (copia de seleccion_inicial.txt)
 │   ├── cargar_catalogo.sql    catálogo con precios del mayorista: solo en el PC, no se sube a git
 │   └── migrations/            Alembic, desde que haya datos reales
-├── ingestion/                 trends_fetcher, reddit_fetcher, youtube_fetcher,
-│                              wholesaler_scraper, manual_inputs
-├── matching/                  product_matcher.py (alias + fuzzy matching)
+├── ingestion/                 trends_fetcher, youtube_fetcher, descargador_web, wholesaler_scraper,
+│                              (reddit_fetcher y manual_inputs: pendientes)
+├── matching/                  product_matcher.py (pendiente; hoy el cruce vive en wholesaler_scraper: alias exactos + candidatos)
 ├── features/                  build_features.py, classify_trends.py (etapas por reglas)
 ├── models/                    baseline_rules.py, train_and_predict.py, evaluate.py
 ├── decisions/                 buy_recommendations.py ("compra X unidades"), opportunities.py (oportunidades y riesgos por cliente)
-├── scripts/                   consult_top.py, run_daily.py (orquestador)
+├── scripts/                   run_wholesalers.sh (cron de tiendas), consult_top.py, run_daily.py (orquestador, pendiente)
 ├── Fases/                     informes de fase y Bitacoras/ (una por día)
-├── logs/                      trends.log (en .gitignore; las corridas manuales no escriben aquí)
+├── logs/                      trends.log, youtube.log, wholesalers.log (en .gitignore; las corridas manuales no escriben aquí)
 └── tests/                     verify_install.sql (existe); test_schema.sql, test_rls.py, run_tests.sh (por recuperar)
 ```
 
@@ -266,6 +267,20 @@ COMMIT;
 
 ---
 
+## 8b. Reglas de recolección de fuentes externas
+
+1. **Respetar cuotas, `Retry-After` y 429:** esperar, reducir el ritmo o detenerse; nunca insistir.
+2. **Identificarse con honestidad:** un solo cliente con nombre y contacto real; nunca fingir ser un navegador o una persona.
+3. **Conexión estable:** sin rotar proxies ni cambiar de identidad para esquivar límites.
+4. **Detenerse ante CAPTCHA o bloqueo** y registrar la falla; no resolverlo ni rodearlo.
+5. **Leer `robots.txt` y los términos de uso** antes de automatizar una fuente; si la prohíben (TikTok), no se automatiza.
+6. **Una captura diaria por fuente** y sin repetir corridas manuales el mismo día.
+7. **Guardar solo lo necesario** y mantener los datos de terceros fuera de git (`datos_privados/`).
+8. **Descarga fallida no es dato:** no se anota como agotado ni como "no encontrado"; la corrida queda `partial` o `failed` en `scrape_runs`.
+9. **Revisar antes de cada commit** (el repo es público) que no haya claves ni correos reales: `git grep --cached`.
+
+---
+
 ## 9. Decisiones de diseño y su razón
 
 1. **Señales crudas, normalización en Python con ventanas móviles.** Normalizar al insertar fija una ventana y puede filtrar información del futuro.
@@ -281,9 +296,15 @@ COMMIT;
 11. **`possible_fad` como bandera y no como etapa**, porque un pico pasajero y una tendencia real se ven iguales hasta que pasa el tiempo.
 12. **Oportunidades como tabla con RLS, no como vista** (ver 6b).
 13. **El estado de tendencia es una fila por perfume, región y fecha** (se sobrescribe al reclasificar). Como es derivado, comparar dos versiones de reglas se hace recalculando; si algún día hace falta conservar ambas, se incorpora `rules_version` a la clave.
-14. **Sin "perfume vigilado" en el esquema.** Qué se descarga de Trends lo decide la lista `db/seleccion_inicial.txt` (37 perfumes hoy), no una columna; cambiar la lista no exige migrar nada.
+14. **Sin "perfume vigilado" en el esquema.** Qué se descarga de Trends lo decide la lista `db/seleccion_inicial.txt` (49 perfumes desde el 11-dic-2026; YouTube usa `db/seleccion_youtube.txt`, copia de la misma lista), no una columna; cambiar la lista no exige migrar nada.
 15. **Reglas de la captura de Trends (`trends_fetcher.py`):** un grupo (4 perfumes + ancla) guarda su crudo y sus señales en una sola transacción; se descartan las filas parciales (el último día aún cambia) y se guardan los ceros (Google no distingue "sin dato" de 0); solo se reintentan los errores de red o de Google (`RequestException`, esperas de 60, 120 y 240 s), y un error de código detiene la corrida; pausa de 60 s entre grupos y `request_delay` de 2,0. Cron diario a las 21:00: `python -m ingestion.trends_fetcher`.
 16. **Precios del mayorista fuera de git desde el 4-dic-2026.** `db/cargar_catalogo.sql` (122 precios de Fragancias Colombia del 27-nov) se dejó de seguir con `git rm --cached` y está en `.gitignore`, igual que `datos_privados/`. Las versiones anteriores siguen en el historial de commits; el dueño lo acepta y queda pendiente de consultar con un abogado.
+17. **Cruce de proveedores estricto.** Un artículo se asigna solo si marca + nombre coinciden palabra por palabra con un alias; el tamaño, (Decant) y (Tester) se guardan aparte. Si sobra una palabra, va a `discovery_candidates` como duda, nunca se asigna solo. La cobertura se amplía con alias, no aflojando la regla. Sets, estuches, body sprays y cremas no se cruzan solos. RapidFuzz solo podría sugerir candidatos; embeddings descartados por ahora.
+18. **Un cruce guardado no se corrige solo:** `persistir_en_postgres` conserva el `product_id` previo, así que al cambiar la regla hay que volver a evaluar lo ya guardado (se hizo el 14-dic-2026 con un recruce completo).
+19. **Mayorista y venta al público son proveedores distintos.** Los precios al por mayor viven en `Fragancias Colombia Mayorista` (según la bitácora del 14-15 dic); las tiendas web y La Riviera van aparte, para no mezclar costo con precio de calle.
+20. **Una sola captura diaria por tienda** y un precio por producto, tienda y día para el modelo. Una descarga fallida nunca cuenta como agotado.
+21. **TikTok no se automatiza:** sus condiciones lo prohíben sin permiso y la API de investigación es solo académica. Se registra a mano una vez por semana desde el Creative Center en `datos_privados/tiktok_manual.csv`.
+22. **`supplier_prices` solo recibe datos nuevos.** Única excepción: el 14-dic-2026 se rehicieron las 5 cargas del 13 y 14-dic con los cruces corregidos (autorizado por el dueño, con respaldo).
 
 ---
 
@@ -296,7 +317,7 @@ COMMIT;
 | **Particionar `signals` y `sales_events`** | ~10.000 filas/día de `signals` (3 a 4 millones al año). Particionar complica las claves. | Decenas de millones de filas; medir antes con `EXPLAIN (ANALYZE, BUFFERS)`. |
 | **Tabla `fragrance_search_volumes`** (fuente, región, término, fecha) | Hoy es un dato manual, mensual y de una región. | Integres varias fuentes o regiones de Ahrefs/SEMrush. |
 | **`valid_from` / `valid_until` en `supplier_prices`** | Ningún mayorista publica vigencias hoy. | Algún proveedor las publique. |
-| **Índice único `(supplier_id, supplier_sku)`** | Depende de los datos de cada mayorista. | Construyas `wholesaler_scraper.py` y haya SKU. |
+| **Índice único `(supplier_id, supplier_sku)`** | El scraper ya existe y los SKU de Shopify llegan, pero un mismo SKU puede repetirse entre tiendas y no se ha medido. | Revises los duplicados reales en `supplier_products`. |
 | **`feature_version`** en features | No hay lógica de features que haya cambiado. | Antes del primer reentrenamiento tras cambiar el cálculo. |
 | **`target_ratio_7d`** | Aún no se entrena a 7 días. | Entrenes el modelo de 7 días (con el umbral de tendencia definido). |
 | **`dedupe_key` en `alerts`** | Las alertas van a la CLI. | Antes de WhatsApp (cada mensaje cuesta). |
@@ -311,7 +332,7 @@ COMMIT;
 | **Celery + Redis** | Un cron con `run_daily.py` alcanza para cientos de productos. | Muchos usuarios o scraping pesado en paralelo. |
 | **API FastAPI y WhatsApp** | La CLI cubre el uso actual. WhatsApp exige la API oficial de Meta (plantillas aprobadas, costo por conversación). | Empiece la app; la API lee `model_predictions` y `buy_recommendations`. |
 | **Agentes conectados a la base de cada cliente** | Cada cliente guarda sus datos distinto. | Fase muy posterior. |
-| **TikTok e Instagram** | TikTok: API restringida (probar Creative Center). Instagram: API limitada y scraping viola términos. | TikTok tras validar el primer modelo; Instagram solo si hace falta. |
+| **TikTok e Instagram** | TikTok: decidido, no se automatiza (ver decisión 21); se usa el Creative Center a mano cada semana. Instagram: API limitada y scraping viola términos. | TikTok: solo si logras permiso por escrito. Instagram: solo si hace falta. |
 | **Ahrefs / SEMrush por API** | De pago y caras. | Se mantienen manuales una vez al mes. |
 | **Catálogo de métricas de `signals`**, fuentes relacionales de `discovery_candidates`, `rows_failed` en `scrape_runs`, `region_code` en `discovery_candidates`, valores permitidos de `fragrances.category` | Mejoras de comodidad sin urgencia. | Haya muchas fuentes o aparezcan errores de escritura. |
 
@@ -328,6 +349,10 @@ COMMIT;
 - **Las librerías de Google Trends (`pytrends`, `trendspy`) no son oficiales** y pueden bloquearse o romperse sin aviso: pausas, reintentos, registro de cada corrida y no depender de una sola fuente. La decisión de la fuente se toma en la Fase 2 (ver `PENDIENTES.md`). En la práctica (corridas 4, 6, 7 y 8, del 1 al 5 de diciembre de 2026) Google respondió 429 en 5, 5, 2 y 0 de los 10 grupos; los reintentos lo resolvieron salvo un grupo de la corrida 6, que se rindió y se recuperó en la siguiente. Es una muestra pequeña. La librería recomienda `request_delay=4.0` (hoy 2,0); no se cambió durante la semana de evaluación.
 - **Google corrige valores de días ya pasados.** En la corrida 5, de 149 filas nuevas, 37 eran días nuevos y 112 eran valores corregidos. El versionado lo absorbe, pero hay que usar `signals_latest` y desconfiar de los últimos días. Aún no se midió qué tan grandes son las correcciones.
 - **Capturas perdidas por PC apagado o suspendido.** Cron corre en el PC del usuario: si está apagado a las 21:00, esa corrida no ocurre y cron no la repite. Los valores de Trends se recuperan en la siguiente corrida (ventana de 90 días), pero se pierde el `collected_at` de ese día. Ya pasó más de una vez entre el 3 y el 5 de diciembre de 2026 y se recuperó a mano. Opciones sin decidir: otra hora, evitar la suspensión, `anacron` o un servidor pequeño.
+- **Bloqueos 429 de las tiendas.** El 14-dic la corrida de las 20:15 falló en ambas tiendas desde la página 1 y no leyó productos. Una descarga fallida no debe guardarse como agotado ni como "no encontrado", y no se debe repetir la corrida el mismo día.
+- **Cruce de nombres.** Flankers y variantes (VIP, Intense, Cloud Pink) se parecen al perfume base y cambian el producto. Por eso el cruce es exacto y lo dudoso queda en `discovery_candidates`; sin embargo, un cruce ya guardado no se corrige solo (decisión 18).
+- **Precio al por mayor frente al de la web.** Se mezclaban y producían dispersiones de 1.4 veces o más; se separaron en proveedores distintos (decisión 19). Hay 108 filas del mayorista con el tamaño sin confirmar.
+- **YouTube cuenta solo "ayer".** Si el cron no corre antes de medianoche, ese día no se recupera.
 - **Corridas colgadas:** si el proceso muere, quedan en `running`. Además del `try/finally`, marcar como `failed` las corridas viejas al inicio (el SQL está comentado en `schema.sql`).
 - **División entre cero** en features por los ceros de Trends.
 - **El riesgo real del proyecto no es la base de datos sino las features, el emparejamiento de nombres y la definición de las etiquetas.** El esfuerzo restante se reparte aproximadamente 20% base de datos y 80% ingeniería de features, emparejamiento y backtest.
@@ -345,6 +370,8 @@ COMMIT;
 **Confirmado en el PC del usuario (27-nov-2026):** instalación en Ubuntu 24.04 con PostgreSQL 16.15 y `verify_install.sql` con 17 de 17 chequeos OK. Esto prueba que la estructura existe, no que las reglas funcionen.
 
 **Confirmado en el PC del usuario (Fase 2, 1 al 5 de diciembre de 2026):** la captura diaria con cron (corrida 5, 2 de dic), una corrida parcial por límites de Google (corrida 6) y corridas manuales de recuperación (7 y 8, con 153 y 179 filas según lo que imprimió el script; aún sin confirmar con una consulta a `scrape_runs`). `rows_inserted` coincide con las filas de `signals` y los registros de `raw_payloads` coinciden con los grupos descargados en las corridas 2 a 6. La comparación con la web de Google Trends se hizo solo para `lattafa yara` y coincide. Respaldo hecho el 4-dic y verificado por su cierre; no se ha probado restaurarlo.
+
+**Confirmado en el PC del usuario (Fase 2, 12 al 15 de diciembre de 2026):** YouTube corre de punta a punta (corrida 26, 49 filas nuevas). Las tiendas se cargaron con `--bd`. El 14-dic se volvieron a evaluar todos los cruces con la regla exacta (247 correctos, ninguno por cambiar, 2872 pendientes) y se rehicieron los precios de las 5 cargas del 13 y 14-dic (344 a 793 precios), con respaldos en `datos_privados/`. **No verificado por quien redacta:** la limpieza SQL, el cron de las 20:15 y los chequeos de calidad que reporta la bitácora del 14-15 dic.
 
 **Pruebas hechas sobre la v5.2 en el entorno de pruebas del asistente** (PostgreSQL 16). **Aún sin correr en el PC del usuario:** `test_schema.sql`, `test_rls.py` y `run_tests.sh`. Los scripts están en `tests/` (ver `tests/README.md`), son auto-verificables (fallan con error si algo no se cumple) y se repiten con `bash tests/run_tests.sh`:
 
@@ -372,6 +399,6 @@ COMMIT;
 5. `decisions/opportunities.py`: cruzar las etapas con tu inventario y generar oportunidades y riesgos de inventario parado. Backtest: ¿habría ganado más siguiendo la regla que comprando a ojo? Reportar siempre el modo usado.
 6. Solo entonces XGBoost, con probabilidades calibradas.
 7. Compras pequeñas de los 3 a 5 primeros del ranking para validar en la práctica.
-8. Después: Reddit, YouTube, mayoristas y, más adelante, TikTok.
+8. **Hecho o en curso:** YouTube (hecho), tiendas Fragancias Colombia y Disfragancias (en curso: cruce, limpieza y cron), TikTok manual (pendiente de crear el CSV). Después: Reddit y La Riviera.
 
 **Recomendación:** congelar el esquema en esta versión y dejar que los datos reales muestren lo que falta. Una semana de capturas enseñará más que otra ronda de revisión del SQL.
