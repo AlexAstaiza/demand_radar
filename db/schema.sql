@@ -204,7 +204,7 @@ CREATE TABLE IF NOT EXISTS signals (
     fragrance_id INT NOT NULL REFERENCES fragrances(fragrance_id) ON DELETE CASCADE,
     source_id    INT NOT NULL REFERENCES sources(source_id),
     region_code  VARCHAR(16) NOT NULL DEFAULT 'CO' REFERENCES regions(region_code),
-    metric       VARCHAR(40) NOT NULL,   -- interest, views, posts, comments, upvotes, search_vol
+    metric       VARCHAR(80) NOT NULL,   -- interest, views, posts, comments, upvotes, search_vol
     value        NUMERIC(16,2) NOT NULL,
     recorded_at  TIMESTAMPTZ NOT NULL,                -- cuándo ocurrió / se publicó el dato
     collected_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),  -- cuándo lo conoció tu sistema (anti-fuga temporal)

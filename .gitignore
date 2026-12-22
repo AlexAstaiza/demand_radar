@@ -10,3 +10,9 @@ datos_privados/
 
 .pytest_cache/
 youtube/
+
+.env*
+!.env.example
+*.bak
+logs/
+datos_privados/

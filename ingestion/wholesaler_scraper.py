@@ -429,6 +429,34 @@ def guardar_archivos_append_only(
 
     return ruta_csv, ruta_raw
 
+_FAMILIAS_CACHE: set[str] | None = None
+
+
+def _familias_varias_versiones() -> set[str]:
+    """Alias (db/familias_concentracion.txt, opcional) de perfumes que existen en varias concentraciones."""
+    global _FAMILIAS_CACHE
+    if _FAMILIAS_CACHE is None:
+        ruta = Path("db/familias_concentracion.txt")
+        lineas = ruta.read_text(encoding="utf-8").splitlines() if ruta.exists() else []
+        _FAMILIAS_CACHE = {normalizar_texto(l.split("#", 1)[0]) for l in lineas if l.split("#", 1)[0].strip()}
+    return _FAMILIAS_CACHE
+
+
+def _concentracion_compatible(ficha: str, catalogo: str | None, hermanos: bool = False) -> bool:
+    """Decide si la concentración de la ficha es compatible con la del perfume del catálogo.
+
+    - Si alguna no está definida, o son iguales: compatible.
+    - Si la ficha dice 'other' (no la menciona): compatible.
+    - Si el catálogo dice 'other' y la ficha una concreta: compatible solo si el perfume NO tiene hermanos.
+    - Dos concentraciones concretas y distintas: no compatible (queda pending).
+    """
+    if not ficha or not catalogo or ficha == catalogo or ficha == "other":
+        return True
+    if catalogo == "other":
+        return not hermanos
+    return False
+
+
 def persistir_en_postgres(
     registros: list[RegistroCaptura],
     *,
@@ -491,10 +519,21 @@ def persistir_en_postgres(
                 match_status = "pending"
                 if reg.alias_catalogo and reg.size_ml:
                     cur.execute(
-                        "SELECT fragrance_id FROM product_aliases WHERE alias_norm = %s",
+                        "SELECT pa.fragrance_id, f.concentration, EXISTS (SELECT 1 FROM fragrances g "
+                        "WHERE g.brand = f.brand AND g.fragrance_name = f.fragrance_name "
+                        "AND g.fragrance_id <> f.fragrance_id) "
+                        "FROM product_aliases pa JOIN fragrances f ON f.fragrance_id = pa.fragrance_id "
+                        "WHERE pa.alias_norm = %s",
                         (reg.alias_catalogo,),
                     )
                     fila_frag = cur.fetchone()
+                    if fila_frag is not None and not _concentracion_compatible(
+                        reg.concentracion, fila_frag[1],
+                        bool(fila_frag[2]) or reg.alias_catalogo in _familias_varias_versiones(),
+                    ):
+                        log.info("Concentración distinta o ambigua (ficha %s, catálogo %s): queda pendiente: %s",
+                                 reg.concentracion, fila_frag[1], reg.nombre_producto)
+                        fila_frag = None
                     if fila_frag is not None:
                         fragrance_id = fila_frag[0]
                         tipo = reg.tipo_presentacion if reg.tipo_presentacion in (
@@ -581,10 +620,11 @@ def persistir_en_postgres(
                     )
                     insertados_precios += cur.rowcount
 
+            fallos = [f"{r.url}: {r.detalle_error}" for r in registros if r.estado_captura == "error"]
             if run_id is not None:
                 cur.execute(
-                    "UPDATE scrape_runs SET finished_at = NOW(), status = 'ok', rows_inserted = %s WHERE run_id = %s",
-                    (insertados_precios, run_id),
+                    "UPDATE scrape_runs SET finished_at = NOW(), status = %s, rows_inserted = %s, error = %s WHERE run_id = %s",
+                    ("error" if fallos else "ok", insertados_precios, "; ".join(fallos)[:500] or None, run_id),
                 )
         return insertados_precios
 # ------------------------------------------------------------------ orquestador principal
