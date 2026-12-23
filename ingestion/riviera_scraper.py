@@ -49,7 +49,7 @@ TZ_BOGOTA = ZoneInfo("America/Bogota")
 BASE_URL = "https://www.lariviera.co"
 SITEMAP_PRODUCTOS_URL = f"{BASE_URL}/store-products-sitemap.xml"
 RUTA_SELECCION = Path("db/seleccion_inicial.txt")
-DIR_SALIDA = Path("datos_privados")
+DIR_SALIDA = Path("datos_privados/la_riviera")
 
 UMBRAL_COINCIDENCIA = 0.6
 MAX_BLOQUEOS_SEGUIDOS = 3
